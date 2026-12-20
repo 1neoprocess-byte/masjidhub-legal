@@ -2,11 +2,16 @@ name: Mantener Supabase despierto
 
 # El plan gratuito de Supabase pausa el proyecto tras ~7 dias sin actividad.
 # Este ping diario cuenta como actividad y evita que se pause (y que la app
-# deje de funcionar). No escribe nada: solo lee una fila de la vista publica.
+# deje de funcionar). No escribe nada en Supabase: solo lee una fila de la vista publica.
 #
 # La clave que aparece abajo es la "publishable/anon key": es PUBLICA por
 # diseno (va dentro de la propia app) y no da acceso a nada, porque las
 # politicas RLS protegen todos los datos. No hay problema en tenerla aqui.
+#
+# OJO (lo que paso en oct-2026): GitHub APAGA los cron de un repo que pasa
+# 60 dias sin commits. Por eso el job "latido" hace un commit minimo en
+# .github/heartbeat.txt si el ultimo commit tiene mas de 30 dias. Asi el repo
+# nunca llega a 60 dias quieto y el ping no se apaga solo.
 
 on:
   schedule:
@@ -14,6 +19,9 @@ on:
     - cron: '17 6 * * *'
   # Permite lanzarlo a mano desde la pestana Actions.
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   ping:
@@ -32,3 +40,24 @@ jobs:
             exit 1
           fi
           echo "OK: el proyecto sigue despierto."
+
+  latido:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Commit de latido si el repo lleva >30 dias quieto
+        run: |
+          LAST=$(git log -1 --format=%ct)
+          NOW=$(date +%s)
+          DAYS=$(( (NOW - LAST) / 86400 ))
+          echo "Dias desde el ultimo commit: $DAYS"
+          if [ "$DAYS" -lt 30 ]; then
+            echo "Repo activo, no hace falta latido."
+            exit 0
+          fi
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/heartbeat.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/heartbeat.txt
+          git commit -m "Latido mensual: mantener activo el cron de keep-alive"
+          git push
